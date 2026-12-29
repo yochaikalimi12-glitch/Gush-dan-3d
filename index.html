@@ -1,0 +1,352 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>גוש דן בתלת־ממד</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+html,body,#map{margin:0;height:100%;font-family:system-ui,Arial,sans-serif}
+nav{position:fixed;bottom:36px;left:8px;right:8px;display:flex;gap:8px;overflow-x:auto;z-index:2}
+button{white-space:nowrap;border:0;border-radius:6px;padding:11px 14px;background:#123f5a;color:#fff;font:inherit;cursor:pointer}
+button:focus-visible{outline:3px solid #f2b134}
+#msg{position:fixed;top:10px;right:10px;background:#fff;color:#123f5a;padding:8px 12px;border-radius:6px;z-index:2}
+#spin{position:fixed;bottom:92px;right:8px;max-width:92vw;font-size:13px;z-index:2;background:#fff;color:#123f5a;padding:6px 10px;border-radius:6px}
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div id="msg">טוען את המפה…</div>
+<nav id="nav"></nav>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+const msg = document.getElementById('msg');
+if (!window.maplibregl) {
+  msg.textContent = 'המפה לא נטענה. בדקו את החיבור ופתחו את הקובץ בדפדפן.';
+} else {
+  maplibregl.setRTLTextPlugin('https://cdn.jsdelivr.net/npm/@mapbox/mapbox-gl-rtl-text@0.2.3/mapbox-gl-rtl-text.min.js', true);
+  const map = new maplibregl.Map({
+    container: 'map',
+    style: 'https://tiles.openfreemap.org/styles/liberty',
+    center: [34.7925, 32.0745], zoom: 15.3, pitch: 60, bearing: -25, maxPitch: 75
+  });
+  map.addControl(new maplibregl.NavigationControl({visualizePitch: true}), 'top-left');
+  // Procedural facades at 4x resolution
+  function facade(kind, wall) {
+    const c = document.createElement('canvas');
+    c.width = c.height = 64;
+    const g = c.getContext('2d');
+    const box = (col, x, y, w, h) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+    const glass = (x, y, w, h) => {
+      const gr = g.createLinearGradient(x, y, x + w, y + h);
+      gr.addColorStop(0, '#a9cbe0'); gr.addColorStop(.45, '#46708c'); gr.addColorStop(1, '#1d3f57');
+      box(gr, x, y, w, h);
+    };
+    if (kind === 'low') {          // plaster, shutters, sill shadow
+      box(wall || '#e6d9be', 0, 0, 64, 64);
+      for (let i = 0; i < 140; i++) box(i % 2 ? '#ddcfb2' : '#eee3ca', (i * 37) % 64, (i * 23) % 64, 2, 2);
+      box('#8a7b66', 18, 14, 28, 34); glass(20, 16, 24, 30);
+      box('#c9c2b4', 20, 16, 24, 9); box('#fff7e6', 31, 25, 2, 21);
+      box('#b3a285', 15, 48, 34, 4);
+    } else if (kind === 'mid') {   // apartment block with balconies
+      box('#dedbd3', 0, 0, 64, 64);
+      glass(6, 8, 52, 36);
+      box('#d0ccc2', 30, 8, 4, 36);
+      box('#f4f2ec', 2, 40, 60, 5);
+      for (let x = 4; x < 62; x += 6) box('#7d858a', x, 45, 2, 11);
+      box('#a7a39a', 0, 57, 64, 7);
+    } else {                       // curtain wall
+      glass(0, 0, 64, 64);
+      box('#c3d5df', 0, 0, 3, 64); box('#7f9aab', 31, 0, 2, 64);
+      box('#24485f', 0, 52, 64, 12); box('#d5e3ea', 0, 51, 64, 2);
+    }
+    return g.getImageData(0, 0, 64, 64);
+  }
+  map.on('load', () => {
+    msg.remove();
+    for (const k of ['low', 'mid', 'tower']) map.addImage(k, facade(k), {pixelRatio: 4});
+    map.addImage('low2', facade('low', '#f1ece2'), {pixelRatio: 4});
+    map.addImage('low3', facade('low', '#d9b79c'), {pixelRatio: 4});
+    if (map.getLayer('building-3d')) map.removeLayer('building-3d');
+    const height = ['coalesce', ['get', 'render_height'], 8];
+    map.addLayer({
+      id: 'facades', type: 'fill-extrusion', source: 'openmaptiles',
+      'source-layer': 'building', minzoom: 14,
+      paint: {
+        'fill-extrusion-pattern': ['step', height, 'low', 18, 'mid', 45, 'tower'],
+        'fill-extrusion-height': height,
+        'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+        'fill-extrusion-vertical-gradient': true
+      }
+    });
+    // Detail the towers on their real map footprints, slightly larger so the plain block is hidden
+    map.addSource('landmarks', {type: 'geojson', data: {type: 'FeatureCollection', features: []}});
+    map.addLayer({id: 'landmarks', type: 'fill-extrusion', source: 'landmarks', paint: {
+      'fill-extrusion-color': ['get', 'color'],
+      'fill-extrusion-height': ['get', 'top'],
+      'fill-extrusion-base': ['get', 'base']
+    }});
+    const sites = [
+      {at: [34.79187, 32.07462], reach: 120, floor: 3.8, glass: '#86abc2', band: '#e4e8ea'},  // Azrieli
+      {at: [34.78772, 32.07496], reach: 55, floor: 3.6, glass: '#5b6f7c', band: '#d6d0c4', min: 8, cap: 56}  // Marganit base
+    ];
+    let last = '';
+    map.on('idle', () => {
+      const feats = [];
+      for (const f of map.querySourceFeatures('openmaptiles', {sourceLayer: 'building'})) {
+        const h = f.properties.render_height;
+        if (!(h > 8)) continue;
+        const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates;
+        for (const poly of polys) {
+          const r = poly[0];
+          const cx = r.reduce((t, p) => t + p[0], 0) / r.length;
+          const cy = r.reduce((t, p) => t + p[1], 0) / r.length;
+          const site = sites.find(x => Math.hypot((cx - x.at[0]) * 94300, (cy - x.at[1]) * 111000) < x.reach);
+          if (!site || !(h > (site.min || 100))) continue;
+          if (site.cap && f.id !== undefined) hidden.add(f.id);
+          const ring = r.map(p => [cx + (p[0] - cx) * 1.03, cy + (p[1] - cy) * 1.03]);
+          const add = (base, top, color) => feats.push({type: 'Feature',
+            properties: {base, top, color}, geometry: {type: 'Polygon', coordinates: [ring]}});
+          const from = f.properties.render_min_height || 0;
+          for (let z = from; z < Math.min(h, site.cap || h); z += site.floor) {
+            add(z, z + site.floor * 0.72, site.glass);
+            add(z + site.floor * 0.72, z + site.floor, site.band);
+          }
+        }
+      }
+      const key = JSON.stringify(feats);
+      if (feats.length && key !== last) {
+        last = key;
+        map.getSource('landmarks').setData({type: 'FeatureCollection', features: feats});
+      }
+    });
+    // Marganit tower: concrete shaft, round antenna decks and a mast (stylised)
+    const deco = [];
+    const disc = (r, base, top, color, n) => {
+      const pts = [];
+      for (let i = 0; i <= n; i++) {
+        const a = 2 * Math.PI * ((i % n) + 0.5) / n;
+        pts.push([34.78772 + r * Math.cos(a) / 94300, 32.07496 + r * Math.sin(a) / 111000]);
+      }
+      deco.push({type: 'Feature', properties: {base, top, color}, geometry: {type: 'Polygon', coordinates: [pts]}});
+    };
+    for (let z = 0; z < 138; z += 4) {
+      disc(5, z, z + 3.6, '#d6d0c4', 4);
+      disc(4.8, z + 3.6, Math.min(z + 4, 138), '#a9a398', 4);
+    }
+    [[70, 9], [92, 11], [108, 10], [122, 9], [134, 7]].forEach(([z, r]) => {
+      disc(r, z, z + 1.5, '#bdb7ab', 24);
+      disc(r * 0.9, z + 1.5, z + 3, '#8d9398', 12);
+    });
+    disc(1.2, 138, 160, '#c4453c', 8);
+    map.addSource('marganit', {type: 'geojson', data: {type: 'FeatureCollection', features: deco}});
+    map.addLayer({id: 'marganit', type: 'fill-extrusion', source: 'marganit', paint: {
+      'fill-extrusion-color': ['get', 'color'],
+      'fill-extrusion-height': ['get', 'top'],
+      'fill-extrusion-base': ['get', 'base']
+    }});
+    // Sarona and Moshe Aviv: take the real footprint (length, width, angle) from the map
+    const models = [
+      {id: 'sarona', at: [34.78861, 32.07194], h: 238.5, floors: 61, turn: 32, taper: 0, glass: '#4a718c', band: '#c3d3de', mast: 0},
+      {id: 'aviv', at: [34.80374, 32.08348], h: 235, floors: 68, turn: 0, taper: 0.06, glass: '#2f5f6e', band: '#b7c4c6', mast: 9}
+    ];
+    const paint = {'fill-extrusion-color': ['get', 'color'], 'fill-extrusion-height': ['get', 'top'], 'fill-extrusion-base': ['get', 'base']};
+    for (const m of models) {
+      map.addSource(m.id, {type: 'geojson', data: {type: 'FeatureCollection', features: []}});
+      map.addLayer({id: m.id, type: 'fill-extrusion', source: m.id, paint});
+      m.best = 0;
+    }
+    const dist = (p, q) => Math.hypot((p[0] - q[0]) * 94300, (p[1] - q[1]) * 111000);
+    const mean = r => [0, 1].map(k => r.reduce((t, p) => t + p[k], 0) / r.length);
+    const area = r => Math.abs(r.reduce((t, p, i) => { const q = r[(i + 1) % r.length]; return t + p[0] * q[1] - q[0] * p[1]; }, 0));
+    function build(m, ring) {
+      m.ring = ring;
+      const c = mean(ring.slice(0, -1)), out = [], f = m.h / m.floors;
+      const shape = (k, deg) => {
+        const a = (deg + (m.id === 'sarona' ? m.rot || 0 : 0)) * Math.PI / 180, cos = Math.cos(a), sin = Math.sin(a);
+        return ring.map(p => {
+          const x = (p[0] - c[0]) * 94300 * k, y = (p[1] - c[1]) * 111000 * k;
+          return [c[0] + (x * cos - y * sin) / 94300, c[1] + (x * sin + y * cos) / 111000];
+        });
+      };
+      const add = (k, deg, base, top, color) => out.push({type: 'Feature',
+        properties: {base, top, color}, geometry: {type: 'Polygon', coordinates: [shape(k, deg)]}});
+      for (let i = 0; i < m.floors; i++) {
+        const t = i / (m.floors - 1), k = 1 - m.taper * t * t, deg = m.turn * t;
+        add(k, deg, i * f, (i + 0.8) * f, m.glass);
+        add(k * 1.01, deg, (i + 0.8) * f, (i + 1) * f, m.band);
+      }
+      add(0.6, m.turn, m.h, m.h + 4, '#8d989f');                    // crown
+      if (m.mast) add(0.04, 0, m.h + 4, m.h + m.mast, '#9aa0a5');   // antenna
+      if (m.id === 'aviv') {
+        const a = (180 + (m.rot || 0)) * Math.PI / 180;
+        const o = m.wing || [c[0] + 17 * Math.cos(a) / 94300, c[1] + 17 * Math.sin(a) / 111000];
+        const circle = r => Array.from({length: 49}, (_, j) => {
+          const b = 2 * Math.PI * (j % 48) / 48;
+          return [o[0] + r * Math.cos(b) / 94300, o[1] + r * Math.sin(b) / 111000];
+        });
+        for (let i = 0; i < m.floors; i++) {
+          for (const [r, base, top, color] of [[15, i * f, (i + 0.8) * f, '#3b7384'], [15.3, (i + 0.8) * f, (i + 1) * f, '#cdd8da']])
+            out.push({type: 'Feature', properties: {base, top, color}, geometry: {type: 'Polygon', coordinates: [circle(r)]}});
+        }
+      }
+      map.getSource(m.id).setData({type: 'FeatureCollection', features: out});
+    }
+    const box = (at, w, d) => [[-w, -d], [-w * .4, -d * 1.2], [w * .4, -d * 1.2], [w, -d], [w, d], [w * .4, d * 1.2], [-w * .4, d * 1.2], [-w, d], [-w, -d]]
+      .map(([x, y]) => [at[0] + x / 94300, at[1] + y / 111000]);
+    build(models[1], box(models[1].at, 22, 17));
+    const sar = models[0];
+    // the sliders only rotate their own model
+    const ui = document.createElement('div');
+    ui.id = 'spin';
+    ui.innerHTML = '<label>כיוון שרונה <input id="rot" type="range" min="-180" max="180" value="0"> <output>0°</output></label> <button type="button">היפוך הסיבוב</button>';
+    document.body.append(ui);
+    ui.querySelector('input').oninput = e => { sar.rot = +e.target.value; ui.querySelector('output').textContent = sar.rot + '°'; if (sar.ring) build(sar, sar.ring); };
+    ui.querySelector('button').onclick = () => { sar.turn = -sar.turn; if (sar.ring) build(sar, sar.ring); };
+    ui.insertAdjacentHTML('beforeend', '<br><label>כיוון משה אביב <input id="rot2" type="range" min="-180" max="180" value="0"> <output id="o2">0°</output></label>');
+    ui.querySelector('#rot2').oninput = e => { const m = models[1]; m.rot = +e.target.value; ui.querySelector('#o2').textContent = m.rot + '°'; if (m.ring) build(m, m.ring); };
+    // Plain map blocks under the models are hidden by id
+    const hidden = new Set();
+    let hiddenCount = 0;
+    map.on('idle', () => {
+      const all = map.querySourceFeatures('openmaptiles', {sourceLayer: 'building'});
+      for (const m of models) {
+        let found = null;
+        for (const f of all) {
+          if (!(f.properties.render_height > 150)) continue;
+          const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates;
+          for (const poly of polys) {
+            const r = poly[0].slice(0, -1);
+            if (dist(mean(r), m.at) > (m.id === 'aviv' ? 90 : 120)) continue;
+            if (f.id !== undefined) hidden.add(f.id);
+            if (area(r) > m.best * 1.02) { m.best = area(r); found = r; }
+          }
+        }
+        if (found) build(m, found.concat([found[0]]));
+      }
+      for (const f of all) {
+        if (f.id === undefined || !(f.properties.render_height > 20)) continue;
+        const g = f.geometry.type === 'Polygon' ? f.geometry.coordinates : f.geometry.coordinates.flat();
+        if (g.some(r => dist(mean(r), models[0].at) < 45 || dist(mean(r), [34.79263, 32.07580]) < 45)) hidden.add(f.id);
+      }
+      if (hidden.size !== hiddenCount) {
+        hiddenCount = hidden.size;
+        for (const id of ['facades', 'roofs', 'shops']) map.setFilter(id, ['all', ['!', ['in', ['id'], ['literal', [...hidden]]]],
+          ['!', ['all', ['>', height, 225], ['<', height, 246]]]]);
+      }
+    });
+    // Flat roofs in varied tones, so windows do not appear on top of buildings
+    map.addLayer({id: 'roofs', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building', minzoom: 14,
+      paint: {
+        'fill-extrusion-color': ['match', ['%', ['to-number', ['id'], 0], 5], 0, '#b9b3a8', 1, '#d8d2c4', 2, '#a7acae', 3, '#c9a58c', '#e2ded5'],
+        'fill-extrusion-base': height,
+        'fill-extrusion-height': ['+', height, 0.7]
+      }}, 'facades');
+    map.setPaintProperty('facades', 'fill-extrusion-pattern', ['step', height,
+      ['match', ['%', ['to-number', ['id'], 0], 3], 0, 'low', 1, 'low2', 'low3'], 18, 'mid', 45, 'tower']);
+    // DUO towers (under construction): 54 floors, stylised, position and height estimated
+    const duo = [];
+    const rounded = (c, w, d) => Array.from({length: 49}, (_, j) => {
+      const a = 2 * Math.PI * (j % 48) / 48, x = Math.cos(a), y = Math.sin(a);
+      const q = k => Math.sign(k) * Math.sqrt(Math.abs(k));
+      return [c[0] + w * q(x) / 94300, c[1] + d * q(y) / 111000];
+    });
+    const slab = (c, w, d, base, top, color) => duo.push({type: 'Feature', properties: {base, top, color}, geometry: {type: 'Polygon', coordinates: [rounded(c, w, d)]}});
+    function drawDuo(at) {
+      duo.length = 0;
+      const off = (c, x, y) => [c[0] + x / 94300, c[1] + y / 111000];
+      for (const y of [-28, 28]) {
+        const c = off(at, 0, y);
+        for (let i = 3; i < 54; i++) {
+          slab(c, 16, 14, i * 3.5, i * 3.5 + 2.9, '#4f6e84');
+          slab(c, 17.3, 15.3, i * 3.5 + 2.9, (i + 1) * 3.5, '#f2f0ea');
+        }
+        for (const x of [-11, -4, 4, 11])          // vertical dividers between windows
+          for (const d of [-14.6, 14.6]) slab(off(c, x, d), 0.7, 0.9, 10.5, 189, '#e9e6de');
+        slab(c, 9, 8, 189, 194, '#a5adb2');
+      }
+      slab(at, 30, 52, 0, 10.5, '#cbbfa8');
+      if (map.getSource('duo')) map.getSource('duo').setData({type: 'FeatureCollection', features: duo});
+    }
+    drawDuo([34.782584, 32.085388]);
+    map.addSource('duo', {type: 'geojson', data: {type: 'FeatureCollection', features: duo}});
+    map.addLayer({id: 'duo', type: 'fill-extrusion', source: 'duo', paint});
+    // Azrieli Spiral Tower (under construction), stylised from the published design
+    const spiral = [];
+    const SP = [34.79263, 32.07580];
+    const oval = (rx, ry, from, to, turn) => {
+      const pts = [];
+      for (let j = 0; j <= 40; j++) {
+        const t = from + (to - from) * j / 40, x = rx * Math.cos(t), y = ry * Math.sin(t);
+        pts.push([SP[0] + (x * Math.cos(turn) - y * Math.sin(turn)) / 94300, SP[1] + (x * Math.sin(turn) + y * Math.cos(turn)) / 111000]);
+      }
+      if (to - from < 6.28) pts.push(SP);
+      pts.push(pts[0]);
+      return pts;
+    };
+    const part = (ring, base, top, color) => spiral.push({type: 'Feature', properties: {base, top, color}, geometry: {type: 'Polygon', coordinates: [ring]}});
+    const FL = 323 / 91;
+    for (let i = 0; i < 91; i++) {
+      const t = i / 90, rx = 31 - 14 * t * t, ry = 22 - 9 * t * t;
+      part(oval(rx, ry, 0, 2 * Math.PI, 0.5), i * FL, (i + 0.8) * FL, '#5b87a3');
+      part(oval(rx, ry, 0, 2 * Math.PI, 0.5), (i + 0.8) * FL, (i + 1) * FL, '#b7cbd8');
+      const s0 = t * 4 * Math.PI;                  // the unrolling scroll ribbon
+      part(oval(rx + 2.2, ry + 2.2, s0, s0 + 1.3, 0.5), i * FL, (i + 1) * FL, '#f4f5f2');
+    }
+    for (let k = 0; k < 5; k++)                    // wavy mall floors
+      part(oval(62 - 5 * k, 44 - 3 * k, 0, 2 * Math.PI, 0.5 + 0.12 * k), k * 5, k * 5 + 4, k % 2 ? '#9fc0cf' : '#e8e4da');
+    map.addSource('spiral', {type: 'geojson', data: {type: 'FeatureCollection', features: spiral}});
+    map.addLayer({id: 'spiral', type: 'fill-extrusion', source: 'spiral', paint});
+    // Click-to-place for parts whose position is uncertain
+    let placing = null;
+    const bar = document.getElementById('spin');
+    bar.insertAdjacentHTML('beforeend', '<br><button type="button" id="mvDuo">הזזת DUO</button> <button type="button" id="mvWing">הזזת העיגול</button> <span id="where"></span>');
+    const where = bar.querySelector('#where');
+    const arm = what => { placing = what; where.textContent = 'לחצו על המיקום במפה'; };
+    bar.querySelector('#mvDuo').onclick = () => arm('duo');
+    bar.querySelector('#mvWing').onclick = () => arm('wing');
+    map.on('click', e => {
+      if (!placing) return;
+      const at = [e.lngLat.lng, e.lngLat.lat];
+      if (placing === 'duo') drawDuo(at);
+      else { const m = models[1]; m.wing = at; if (m.ring) build(m, m.ring); }
+      where.textContent = at[1].toFixed(6) + ', ' + at[0].toFixed(6);
+      placing = null;
+    });
+    // Dark ground floors (shop fronts and entrances)
+    map.addLayer({id: 'shops', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building', minzoom: 14,
+      paint: {'fill-extrusion-color': '#6d625a', 'fill-extrusion-height': ['min', height, 3.5]}});
+    map.setPaintProperty('facades', 'fill-extrusion-base', ['max', ['coalesce', ['get', 'render_min_height'], 0], ['min', height, 3.5]]);
+    map.addImage('mid2', facade('mid'), {pixelRatio: 3});
+    map.addImage('tower2', facade('tower'), {pixelRatio: 3});
+    const pick = ['%', ['to-number', ['id'], 0], 3];
+    map.setPaintProperty('facades', 'fill-extrusion-pattern', ['step', height,
+      ['match', pick, 0, 'low', 1, 'low2', 'low3'], 18, ['match', pick, 0, 'mid2', 'mid'], 45, ['match', pick, 0, 'tower2', 'tower']]);
+    map.setLight({anchor: 'map', position: [1.5, 210, 40], intensity: 0.45});
+  });
+  map.on('error', () => { if (msg.isConnected) msg.textContent = 'טעינת המפה נכשלה. בדקו את החיבור לאינטרנט.'; });
+  const places = [
+    ['עזריאלי', 34.7920, 32.0745],
+    ['עזריאלי שרונה', 34.78861, 32.07194],
+    ['מגדל משה אביב', 34.80374, 32.08348],
+    ['מגדלי DUO', 34.782584, 32.085388],
+    ['מגדל הספירלה', 34.79263, 32.07580],
+    ['מגדל מרגנית', 34.78772, 32.07496],
+    ['בורסת רמת גן', 34.8025, 32.0835],
+    ['רוטשילד', 34.7745, 32.0650],
+    ['יפו העתיקה', 34.7522, 32.0540],
+    ['בני ברק', 34.8340, 32.0840],
+    ['גבעתיים', 34.8105, 32.0715],
+    ['חולון', 34.7790, 32.0160],
+    ['בת ים', 34.7450, 32.0170]
+  ];
+  for (const [name, lng, lat] of places) {
+    const b = document.createElement('button');
+    b.textContent = name;
+    b.onclick = () => map.flyTo({center: [lng, lat], zoom: 15.8, pitch: 62});
+    document.getElementById('nav').append(b);
+  }
+}
+</script>
+</body>
+</html>

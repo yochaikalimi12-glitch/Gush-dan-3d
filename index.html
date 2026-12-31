@@ -11,7 +11,6 @@ nav{position:fixed;bottom:36px;left:8px;right:8px;display:flex;gap:8px;overflow-
 button{white-space:nowrap;border:0;border-radius:6px;padding:11px 14px;background:#123f5a;color:#fff;font:inherit;cursor:pointer}
 button:focus-visible{outline:3px solid #f2b134}
 #msg{position:fixed;top:10px;right:10px;background:#fff;color:#123f5a;padding:8px 12px;border-radius:6px;z-index:2}
-#spin{position:fixed;bottom:92px;right:8px;max-width:92vw;font-size:13px;z-index:2;background:#fff;color:#123f5a;padding:6px 10px;border-radius:6px}
 </style>
 </head>
 <body>
@@ -28,8 +27,16 @@ if (!window.maplibregl) {
   const map = new maplibregl.Map({
     container: 'map',
     style: 'https://tiles.openfreemap.org/styles/liberty',
-    center: [34.7925, 32.0745], zoom: 15.3, pitch: 60, bearing: -25, maxPitch: 75
+    center: [34.7925, 32.0745], zoom: 15.3, pitch: 60, bearing: -25, maxPitch: 75, fadeDuration: 0, pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5)
   });
+  const every = fn => {          // 'idle' never fires while the sea animates
+    let last = '';
+    setInterval(() => {
+      if (map.isMoving() || !map.getSource('openmaptiles')) return;
+      const key = [map.getCenter().lng, map.getCenter().lat, map.getZoom(), map.areTilesLoaded()].join();
+      if (key !== last) { last = key; fn(); }
+    }, 1200);
+  };
   map.addControl(new maplibregl.NavigationControl({visualizePitch: true}), 'top-left');
   // Procedural facades at 4x resolution
   function facade(kind, wall) {
@@ -59,6 +66,21 @@ if (!window.maplibregl) {
       glass(0, 0, 64, 64);
       box('#c3d5df', 0, 0, 3, 64); box('#7f9aab', 31, 0, 2, 64);
       box('#24485f', 0, 52, 64, 12); box('#d5e3ea', 0, 51, 64, 2);
+    }
+    if (kind === 'bauhaus') {      // white, ribbon windows
+      box('#f4f1e8', 0, 0, 64, 64); glass(0, 20, 64, 20); box('#d8d3c6', 0, 40, 64, 4);
+      for (let x = 14; x < 64; x += 16) box('#e9e5da', x, 20, 2, 20);
+    } else if (kind === 'brick') {
+      box('#b9745a', 0, 0, 64, 64);
+      for (let y = 0; y < 64; y += 6) box('#d3a58c', 0, y, 64, 1);
+      box('#efe6d6', 18, 12, 28, 40); glass(21, 15, 22, 34);
+    } else if (kind === 'stone') {
+      box('#d9c7a0', 0, 0, 64, 64);
+      for (let y = 0; y < 64; y += 8) for (let x = (y % 16) ? 0 : 8; x < 64; x += 16) box(((x + y) % 24) ? '#cfbb90' : '#e3d4b2', x + 1, y + 1, 14, 6);
+      box('#8d7a58', 22, 14, 20, 36); glass(24, 16, 16, 32);
+    } else if (kind === 'green') {
+      glass(0, 0, 64, 64); box('rgba(40,160,130,.4)', 0, 0, 64, 64);
+      box('#cfe4dd', 0, 0, 2, 64); box('#cfe4dd', 32, 0, 2, 64); box('#2c5a50', 0, 56, 64, 8);
     }
     return g.getImageData(0, 0, 64, 64);
   }
@@ -91,7 +113,7 @@ if (!window.maplibregl) {
       {at: [34.78772, 32.07496], reach: 55, floor: 3.6, glass: '#5b6f7c', band: '#d6d0c4', min: 8, cap: 56}  // Marganit base
     ];
     let last = '';
-    map.on('idle', () => {
+    every(() => {
       const feats = [];
       for (const f of map.querySourceFeatures('openmaptiles', {sourceLayer: 'building'})) {
         const h = f.properties.render_height;
@@ -195,20 +217,10 @@ if (!window.maplibregl) {
     const box = (at, w, d) => [[-w, -d], [-w * .4, -d * 1.2], [w * .4, -d * 1.2], [w, -d], [w, d], [w * .4, d * 1.2], [-w * .4, d * 1.2], [-w, d], [-w, -d]]
       .map(([x, y]) => [at[0] + x / 94300, at[1] + y / 111000]);
     build(models[1], box(models[1].at, 22, 17));
-    const sar = models[0];
-    // the sliders only rotate their own model
-    const ui = document.createElement('div');
-    ui.id = 'spin';
-    ui.innerHTML = '<label>כיוון שרונה <input id="rot" type="range" min="-180" max="180" value="0"> <output>0°</output></label> <button type="button">היפוך הסיבוב</button>';
-    document.body.append(ui);
-    ui.querySelector('input').oninput = e => { sar.rot = +e.target.value; ui.querySelector('output').textContent = sar.rot + '°'; if (sar.ring) build(sar, sar.ring); };
-    ui.querySelector('button').onclick = () => { sar.turn = -sar.turn; if (sar.ring) build(sar, sar.ring); };
-    ui.insertAdjacentHTML('beforeend', '<br><label>כיוון משה אביב <input id="rot2" type="range" min="-180" max="180" value="0"> <output id="o2">0°</output></label>');
-    ui.querySelector('#rot2').oninput = e => { const m = models[1]; m.rot = +e.target.value; ui.querySelector('#o2').textContent = m.rot + '°'; if (m.ring) build(m, m.ring); };
     // Plain map blocks under the models are hidden by id
     const hidden = new Set();
     let hiddenCount = 0;
-    map.on('idle', () => {
+    every(() => {
       const all = map.querySourceFeatures('openmaptiles', {sourceLayer: 'building'});
       for (const m of models) {
         let found = null;
@@ -225,9 +237,9 @@ if (!window.maplibregl) {
         if (found) build(m, found.concat([found[0]]));
       }
       for (const f of all) {
-        if (f.id === undefined || !(f.properties.render_height > 20)) continue;
+        if (f.id === undefined || !(f.properties.render_height > 4)) continue;
         const g = f.geometry.type === 'Polygon' ? f.geometry.coordinates : f.geometry.coordinates.flat();
-        if (g.some(r => dist(mean(r), models[0].at) < 45 || dist(mean(r), [34.79263, 32.07580]) < 45)) hidden.add(f.id);
+        if (g.some(r => dist(mean(r), models[0].at) < 45 || dist(mean(r), [34.79263, 32.07580]) < 45 || dist(mean(r), [34.79417, 32.07028]) < 35 || dist(mean(r), [34.77900, 32.07283]) < 35 || dist(mean(r), [34.780583, 32.081816]) < 45)) hidden.add(f.id);
       }
       if (hidden.size !== hiddenCount) {
         hiddenCount = hidden.size;
@@ -297,21 +309,197 @@ if (!window.maplibregl) {
       part(oval(62 - 5 * k, 44 - 3 * k, 0, 2 * Math.PI, 0.5 + 0.12 * k), k * 5, k * 5 + 4, k % 2 ? '#9fc0cf' : '#e8e4da');
     map.addSource('spiral', {type: 'geojson', data: {type: 'FeatureCollection', features: spiral}});
     map.addLayer({id: 'spiral', type: 'fill-extrusion', source: 'spiral', paint});
-    // Click-to-place for parts whose position is uncertain
-    let placing = null;
-    const bar = document.getElementById('spin');
-    bar.insertAdjacentHTML('beforeend', '<br><button type="button" id="mvDuo">הזזת DUO</button> <button type="button" id="mvWing">הזזת העיגול</button> <span id="where"></span>');
-    const where = bar.querySelector('#where');
-    const arm = what => { placing = what; where.textContent = 'לחצו על המיקום במפה'; };
-    bar.querySelector('#mvDuo').onclick = () => arm('duo');
-    bar.querySelector('#mvWing').onclick = () => arm('wing');
-    map.on('click', e => {
-      if (!placing) return;
-      const at = [e.lngLat.lng, e.lngLat.lat];
-      if (placing === 'duo') drawDuo(at);
-      else { const m = models[1]; m.wing = at; if (m.ring) build(m, m.ring); }
-      where.textContent = at[1].toFixed(6) + ', ' + at[0].toFixed(6);
-      placing = null;
+    // Sea and beach: moving wave texture, shallows, foam, textured sand, umbrellas
+    const tex = (size, color) => {
+      const d = new ImageData(size, size);
+      for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
+        d.data.set([...color(x, y).map(v => Math.max(0, Math.min(255, v))), 255], (y * size + x) * 4);
+      }
+      return d;
+    };
+    const TAU = 2 * Math.PI;
+    const sea = phase => tex(256, (x, y) => {
+      const u = x / 256 * TAU, v = y / 256 * TAU;
+      const warp = Math.sin(2 * v + u) * 1.4 + Math.sin(3 * u - v) * .8;
+      const swell = Math.sin(4 * u + 2 * v + warp + phase);
+      const chop = Math.sin(11 * u - 7 * v + warp * 2 - phase * 2) * .5 + Math.sin(17 * u + 13 * v + phase * 3) * .3;
+      const crest = Math.pow(Math.max(0, swell), 6) * 38 + Math.pow(Math.max(0, chop), 3) * 55;
+      const w = swell + chop;
+      const dim = document.body.classList.contains('night') ? .3 : 1;
+      return [18 + w * 7 + crest, 98 + w * 17 + crest, 138 + w * 17 + crest * .8].map(c => c * dim);
+    });
+    map.addImage('sea', sea(0), {pixelRatio: 2});
+    map.addImage('sand', tex(128, (x, y) => {
+      const n = ((x * 73 + y * 151 + x * y * 7) % 29) - 14, r = Math.sin((x + 3 * y) / 128 * TAU * 2) * 6;
+      return [229 + n + r, 204 + n + r, 154 + n + r];
+    }), {pixelRatio: 2});
+    const water = {source: 'openmaptiles', 'source-layer': 'water'};
+    const firstLine = map.getStyle().layers.find(l => l['source-layer'] === 'transportation' || l['source-layer'] === 'building')?.id;
+    map.addLayer({id: 'sea', type: 'fill', ...water, paint: {'fill-pattern': 'sea'}}, firstLine);
+    map.addLayer({id: 'shallows', type: 'line', ...water, paint: {'line-color': '#6fd0c8', 'line-opacity': .55,
+      'line-width': ['interpolate', ['exponential', 2], ['zoom'], 12, 4, 17, 60], 'line-blur': ['interpolate', ['exponential', 2], ['zoom'], 12, 3, 17, 45]}}, firstLine);
+    map.addLayer({id: 'foam', type: 'line', ...water, paint: {'line-color': '#f7fdfc', 'line-width': ['interpolate', ['linear'], ['zoom'], 12, .6, 17, 4], 'line-blur': 1.5}}, firstLine);
+    const isSand = ['==', ['get', 'class'], 'sand'];
+    map.addLayer({id: 'beach', type: 'fill', source: 'openmaptiles', 'source-layer': 'landcover', filter: isSand, paint: {'fill-pattern': 'sand'}}, firstLine);
+    const wet = {type: 'line', source: 'openmaptiles', 'source-layer': 'water'};
+    map.addLayer({id: 'wet', ...wet, paint: {'line-color': '#9c8560', 'line-opacity': .5, 'line-width': 7, 'line-offset': -4}}, firstLine);
+    const waves = ['wave0', 'wave1', 'wave2'];
+    waves.forEach(id => map.addLayer({id, ...wet, minzoom: 13, paint: {'line-color': '#f4fbfa', 'line-blur': 2, 'line-dasharray': [9, 2, 4, 3]}}, firstLine));
+    let tick = 0;
+    setInterval(() => {
+      if (map.getZoom() < 13 || map.isMoving() || document.hidden) return;
+      tick += 0.07;
+      const scale = Math.pow(2, Math.min(map.getZoom(), 17) - 16);
+      waves.forEach((id, i) => {
+        const t = (tick + i / 3) % 1;                   // 0 = far out, 1 = on the sand
+        map.setPaintProperty(id, 'line-offset', 2 + 70 * scale * (1 - t));
+        map.setPaintProperty(id, 'line-width', 1 + 5 * scale * t);
+        map.setPaintProperty(id, 'line-opacity', Math.sin(Math.PI * t) * .85);
+      });
+    }, 250);
+    let step = 0;
+    const frames = {};
+    setInterval(() => {
+      if (map.getZoom() <= 12 || map.isMoving() || document.hidden) return;
+      step = (step + 1) % 12;
+      const key = (document.body.classList.contains('night') ? 'n' : 'd') + step;
+      frames[key] = frames[key] || sea(step * TAU / 12);
+      map.updateImage('sea', frames[key]);
+    }, 300);
+    map.addSource('umbrellas', {type: 'geojson', data: {type: 'FeatureCollection', features: []}});
+    map.addLayer({id: 'umbrellas', type: 'fill-extrusion', source: 'umbrellas', minzoom: 15, paint});
+    const inside = (p, r) => r.reduce((hit, a, i) => {
+      const b = r[(i + 1) % r.length];
+      return (a[1] > p[1]) !== (b[1] > p[1]) && p[0] < a[0] + (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) ? !hit : hit;
+    }, false);
+    map.on('moveend', () => {
+      const out = [], seen = new Set();
+      if (map.getZoom() >= 15) {
+        const view = map.getBounds(), dx = 14 / 94300, dy = 16 / 111000;
+        for (const f of map.querySourceFeatures('openmaptiles', {sourceLayer: 'landcover', filter: isSand})) {
+          const rings = f.geometry.type === 'Polygon' ? [f.geometry.coordinates[0]] : f.geometry.coordinates.map(q => q[0]);
+          for (const r of rings) {
+            const xs = r.map(q => q[0]), ys = r.map(q => q[1]);
+            for (let x = Math.ceil(Math.max(Math.min(...xs), view.getWest()) / dx); x * dx < Math.min(Math.max(...xs), view.getEast()); x++)
+              for (let y = Math.ceil(Math.max(Math.min(...ys), view.getSouth()) / dy); y * dy < Math.min(Math.max(...ys), view.getNorth()); y++) {
+                const key = x + ',' + y;
+                if (seen.has(key) || out.length > 400 || (x * 7 + y * 13) % 3 === 0 || !inside([x * dx, y * dy], r)) continue;
+                seen.add(key);
+                const disc = (rad, base, top, color) => out.push({type: 'Feature', properties: {base, top, color}, geometry: {type: 'Polygon', coordinates: [
+                  Array.from({length: 9}, (_, j) => [x * dx + rad * Math.cos(TAU * (j % 8) / 8) / 94300, y * dy + rad * Math.sin(TAU * (j % 8) / 8) / 111000])]}});
+                disc(.2, 0, 2.2, '#8a6b4a');
+                disc(2, 2.2, 2.6, ['#e4483d', '#2f7fd0', '#f4c430', '#ffffff'][Math.abs(x + y) % 4]);
+              }
+          }
+        }
+      }
+      map.getSource('umbrellas').setData({type: 'FeatureCollection', features: out});
+    });
+    // Habima theatre (stylised): white volumes, glass front, slender columns, wide roof
+    const special = [];
+    const rect = (at, turn, x, y, w, d, base, top, color) => {
+      const c = Math.cos(turn), n = Math.sin(turn);
+      const ring = [[-w, -d], [w, -d], [w, d], [-w, d], [-w, -d]].map(([px, py]) => {
+        const qx = x + px / 2 * 1, qy = y + py / 2 * 1;
+        return [at[0] + (qx * c - qy * n) / 94300, at[1] + (qx * n + qy * c) / 111000];
+      });
+      special.push({type: 'Feature', properties: {base, top, color}, geometry: {type: 'Polygon', coordinates: [ring]}});
+    };
+    let habima = [34.77900, 32.07283];
+    const electra = [34.79417, 32.07028];
+    function drawSpecial() {
+      special.length = 0;
+      rect(habima, 0, 0, 0, 56, 44, 0, 19, '#f3f1ea');            // main white body
+      rect(habima, 0, -29, 0, 3, 36, 1, 16, '#587687');           // glass front, facing west
+      for (let y = -21; y <= 21; y += 7) rect(habima, 0, -35, y, 1, 1, 0, 19, '#ffffff');
+      rect(habima, 0, -5, 0, 68, 50, 19, 21, '#ffffff');          // overhanging roof
+      rect(habima, 0, 8, 0, 26, 24, 21, 29, '#e6e2d8');           // stage tower
+      // Electra: 45 floors, four glass segments with notched corners and exposed columns
+      const f = 169 / 45;
+      for (let i = 0; i < 45; i++) {
+        for (const [w, d] of [[44, 26], [26, 44]]) {
+          rect(electra, 0.2, 0, 0, w, d, i * f, (i + .78) * f, '#4d7590');
+          rect(electra, 0.2, 0, 0, w + .6, d + .6, (i + .78) * f, (i + 1) * f, '#c9d2d8');
+        }
+      }
+      for (const [x, y] of [[-21, -12], [-21, 12], [21, -12], [21, 12], [-12, -21], [12, -21], [-12, 21], [12, 21]])
+        rect(electra, 0.2, x, y, 1.6, 1.6, 0, 174, '#eef0f0');
+      rect(electra, 0.2, 0, 0, 20, 20, 169, 176, '#8c969d');
+      if (map.getSource('special')) map.getSource('special').setData({type: 'FeatureCollection', features: special});
+    }
+    drawSpecial();
+    map.addSource('special', {type: 'geojson', data: {type: 'FeatureCollection', features: special}});
+    map.addLayer({id: 'special', type: 'fill-extrusion', source: 'special', paint});
+    // Tel Aviv City Hall, modelled from two reference images. Facade faces south (Rabin Square).
+    const CH = [34.780583, 32.081816];
+    map.addSource('cityhall', {type: 'geojson', data: {type: 'FeatureCollection', features: []}});
+    map.addLayer({id: 'cityhall', type: 'fill-extrusion', source: 'cityhall', paint});
+    function drawCityHall(c, angle, L, D) {
+      const out = [], cos = Math.cos(angle), sin = Math.sin(angle);
+      // u runs east along the facade, v runs south towards the square (metres)
+      const box = (u1, u2, v1, v2, base, top, color, night) => {
+        const pt = (u, v) => [c[0] + (u * cos + v * sin) / 94300, c[1] + (u * sin - v * cos) / 111000];
+        out.push({type: 'Feature', properties: {base, top, color, night: night || '#27304a'},
+          geometry: {type: 'Polygon', coordinates: [[pt(u1, v1), pt(u2, v1), pt(u2, v2), pt(u1, v2), pt(u1, v1)]]}});
+      };
+      const l = L / 2, d = D / 2, bays = 32, bw = L / bays;
+      const panes = ['#2b333b', '#7f9db5', '#c9d0d4', '#a996ab', '#4a5660', '#b9b4a6', '#8fa9bd'];
+      // recessed dark ground hall and front/back colonnade, above the terrace
+      box(-l + 4, l - 4, -d + 3, d - 4, 5, 14, '#232a30', '#e6b866');
+      for (let i = 0; i <= 11; i++) {
+        const u = -l + 0.6 + i * (L - 1.2) / 11;
+        for (const v of [-d + 0.6, d - 0.6]) box(u - 0.45, u + 0.45, v - 0.45, v + 0.45, 0, 14, '#d9d3c4');
+      }
+      // 12 office floors: pale spandrel panels, mixed windows, protruding slab ledge
+      for (let f = 0; f < 12; f++) {
+        const z = 14 + f * 3.5;
+        for (let i = 0; i < bays; i++) {
+          const u = -l + i * bw, k = (i * 7 + f * 13 + i * f * 3) % 11;
+          box(u, u + bw, -d, d, z, z + 1.4, k % 3 ? '#e4e0d4' : '#d6d1c2');
+          box(u, u + bw, -d, d, z + 1.4, z + 3.15, panes[k % panes.length], k < 4 ? '#ffd583' : '#27304a');
+        }
+        box(-l - 0.7, l + 0.7, -d - 0.7, d + 0.7, z + 3.15, z + 3.5, '#f1eee6');
+      }
+      for (let i = 0; i <= bays; i++)                       // vertical grid on both long facades
+        for (const v of [-d - 0.35, d + 0.35]) box(-l + i * bw - 0.12, -l + i * bw + 0.12, v - 0.3, v + 0.3, 14, 56, '#cfcabc');
+      for (let i = 0; i <= 8; i++)                          // ribs on the short sides
+        for (const u of [-l - 0.3, l + 0.3]) box(u - 0.3, u + 0.3, -d + i * D / 8 - 0.15, -d + i * D / 8 + 0.15, 14, 56, '#bdb8aa');
+      box(-l - 0.7, l + 0.7, -d - 0.7, d + 0.7, 56, 57, '#e8e4d8');
+      box(-10, 6, -d + 3, d - 3, 57, 62, '#8d6b4a');          // timber-coloured roof box
+      for (let u = -10; u <= 6; u += 1.6) box(u - 0.1, u + 0.1, d - 3, d - 2.7, 57, 62, '#6d5037');
+      // raised terrace on thin columns, railing, ramp on the west, planted base in front
+      const front = d + 24;
+      box(-l - 8, l + 4, d, front, 4.2, 5, '#c99a6e');
+      box(-l - 8, l + 4, front - 0.3, front, 5, 6, '#24455a');
+      for (let u = -l - 7; u <= l + 3; u += 6) box(u - 0.3, u + 0.3, front - 1.2, front - 0.6, 0, 4.2, '#d9d3c4');
+      for (let i = 0; i < 20; i++) box(-l - 8 + i * 0.2, -l + 3 + i * 0.2, front + i * 0.8, front + (i + 1) * 0.8, 0, 5 - i * 0.25, '#e6ddc8');
+      box(-l + 10, l, front + 2, front + 14, 0, 2.2, '#cfc6b2');
+      box(-l + 11, l - 1, front + 3, front + 13, 2.2, 2.4, '#6f8a4a');
+      map.getSource('cityhall').setData({type: 'FeatureCollection', features: out});
+    }
+    drawCityHall(CH, 8 * Math.PI / -180, 76, 22);
+    let chArea = 0;
+    every(() => {   // take position, angle and size from the real map footprint when it is there
+      for (const f of map.querySourceFeatures('openmaptiles', {sourceLayer: 'building'})) {
+        const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates;
+        for (const poly of polys) {
+          const r = poly[0];
+          if (dist(mean(r.slice(0, -1)), CH) > 35 || area(r.slice(0, -1)) <= chArea * 1.02) continue;
+          const m = r.map(p => [(p[0] - CH[0]) * 94300, (p[1] - CH[1]) * 111000]);
+          let best = 0, a = 0;
+          for (let i = 1; i < m.length; i++) {
+            const dx = m[i][0] - m[i - 1][0], dy = m[i][1] - m[i - 1][1];
+            if (Math.hypot(dx, dy) > best) { best = Math.hypot(dx, dy); a = Math.atan2(dy, dx); }
+          }
+          a -= Math.round(a / (Math.PI / 2)) * Math.PI / 2;
+          const us = m.map(p => p[0] * Math.cos(a) + p[1] * Math.sin(a)), vs = m.map(p => -p[0] * Math.sin(a) + p[1] * Math.cos(a));
+          const L = Math.max(...us) - Math.min(...us), D = Math.max(...vs) - Math.min(...vs);
+          if (L < 50 || L > 110 || D < 12 || D > 40) continue;   // not the slab itself
+          chArea = area(r.slice(0, -1));
+          const cu = (Math.max(...us) + Math.min(...us)) / 2, cv = (Math.max(...vs) + Math.min(...vs)) / 2;
+          drawCityHall([CH[0] + (cu * Math.cos(a) - cv * Math.sin(a)) / 94300, CH[1] + (cu * Math.sin(a) + cv * Math.cos(a)) / 111000], a, L, D);
+        }
+      }
     });
     // Dark ground floors (shop fronts and entrances)
     map.addLayer({id: 'shops', type: 'fill-extrusion', source: 'openmaptiles', 'source-layer': 'building', minzoom: 14,
@@ -323,6 +511,105 @@ if (!window.maplibregl) {
     map.setPaintProperty('facades', 'fill-extrusion-pattern', ['step', height,
       ['match', pick, 0, 'low', 1, 'low2', 'low3'], 18, ['match', pick, 0, 'mid2', 'mid'], 45, ['match', pick, 0, 'tower2', 'tower']]);
     map.setLight({anchor: 'map', position: [1.5, 210, 40], intensity: 0.45});
+    // More facade types for ordinary buildings
+    for (const k of ['bauhaus', 'brick', 'stone']) map.addImage(k, facade(k), {pixelRatio: 4});
+    map.addImage('green', facade('green'), {pixelRatio: 3});
+    const sel = n => ['%', ['to-number', ['id'], 0], n];
+    map.setPaintProperty('facades', 'fill-extrusion-pattern', ['step', height,
+      ['match', sel(6), 0, 'low', 1, 'low2', 2, 'low3', 3, 'bauhaus', 4, 'brick', 'stone'],
+      18, ['match', sel(4), 0, 'mid', 1, 'mid2', 2, 'bauhaus', 'stone'],
+      45, ['match', sel(3), 0, 'tower', 1, 'tower2', 'green']]);
+    // Trees in parks, gardens and woods, plus street trees along smaller roads
+    map.addSource('trees', {type: 'geojson', data: {type: 'FeatureCollection', features: []}});
+    map.addLayer({id: 'trees', type: 'fill-extrusion', source: 'trees', minzoom: 15.3, paint});
+    map.on('moveend', () => {
+      const out = [];
+      let count = 0;
+      const seen = new Set();
+      const view = map.getBounds();
+      const plant = (at, h) => {
+        const key = Math.round(at[0] * 12000) + ',' + Math.round(at[1] * 12000);
+        if (seen.has(key) || count > 600 || !view.contains(at)) return;
+        seen.add(key); count++;
+        const disc = (rad, base, top, color) => out.push({type: 'Feature', properties: {base, top, color}, geometry: {type: 'Polygon', coordinates: [
+          Array.from({length: 8}, (_, j) => [at[0] + rad * Math.cos(TAU * (j % 7) / 7) / 94300, at[1] + rad * Math.sin(TAU * (j % 7) / 7) / 111000])]}});
+        const c = ['#3f7d3a', '#4f9144', '#357049'][h % 3], k = 1 + h / 14;
+        disc(.35, 0, 2.5, '#7a5a3c');
+        disc(2.4 * k, 2.5, 4.5 * k, c);
+        
+      };
+      if (map.getZoom() >= 15.3) {
+        const dx = 11 / 94300, dy = 11 / 111000;
+        const green = [
+          ...map.querySourceFeatures('openmaptiles', {sourceLayer: 'park'}),
+          ...map.querySourceFeatures('openmaptiles', {sourceLayer: 'landcover', filter: ['match', ['get', 'class'], ['grass', 'wood'], true, false]})
+        ];
+        for (const f of green) {
+          if (!f.geometry.type.endsWith('Polygon')) continue;
+          const rings = f.geometry.type === 'Polygon' ? [f.geometry.coordinates[0]] : f.geometry.coordinates.map(q => q[0]);
+          for (const r of rings) {
+            const xs = r.map(q => q[0]), ys = r.map(q => q[1]);
+            for (let x = Math.ceil(Math.max(Math.min(...xs), view.getWest()) / dx); x * dx < Math.min(Math.max(...xs), view.getEast()); x++)
+              for (let y = Math.ceil(Math.max(Math.min(...ys), view.getSouth()) / dy); y * dy < Math.min(Math.max(...ys), view.getNorth()); y++) {
+                const h = Math.abs(x * 31 + y * 17) % 7;
+                const at = [x * dx + (h - 3) / 94300, y * dy + ((h * 3) % 7 - 3) / 111000];
+                if (h !== 0 && inside(at, r)) plant(at, h);
+              }
+          }
+        }
+        for (const f of map.querySourceFeatures('openmaptiles', {sourceLayer: 'transportation', filter: ['match', ['get', 'class'], ['minor', 'tertiary', 'secondary'], true, false]})) {
+          const lines = f.geometry.type === 'LineString' ? [f.geometry.coordinates] : f.geometry.type === 'MultiLineString' ? f.geometry.coordinates : [];
+          for (const line of lines) for (let i = 1; i < line.length; i++) {
+            const a = line[i - 1], b = line[i];
+            const ex = (b[0] - a[0]) * 94300, ey = (b[1] - a[1]) * 111000, len = Math.hypot(ex, ey);
+            for (let d = 9; d < len - 5; d += 18)        // one side of the street
+              plant([a[0] + (ex * d / len - ey / len * 7) / 94300, a[1] + (ey * d / len + ex / len * 7) / 111000], 1 + Math.floor(d) % 3);
+          }
+        }
+      }
+      map.getSource('trees').setData({type: 'FeatureCollection', features: out});
+    });
+    // Night mode
+    const names = ['low', 'low2', 'low3', 'mid', 'mid2', 'tower', 'tower2', 'bauhaus', 'brick', 'stone', 'green', 'sand'];
+    const day = {};
+    for (const n of names) {
+      const img = map.getImage(n).data;
+      day[n] = new ImageData(new Uint8ClampedArray(img.data), img.width, img.height);
+    }
+    const toNight = (img, n) => {
+      const d = new ImageData(new Uint8ClampedArray(img.data), img.width, img.height);
+      for (let i = 0; i < d.data.length; i += 4) {
+        const [r, gr, b] = d.data.subarray(i, i + 3);
+        const pane = n !== 'sand' && b > r + 20;
+        d.data.set(pane ? (n === 'tower2' ? [150, 200, 255] : [255, 208, 120]) : [r * .22, gr * .25, b * .38], i);
+      }
+      return d;
+    };
+    const originals = [];
+    const swap = (id, prop, dark) => { if (map.getLayer(id)) originals.push([id, prop, map.getPaintProperty(id, prop), dark]); };
+    for (const l of map.getStyle().layers) {
+      const prop = {background: 'background-color', fill: 'fill-color', line: 'line-color'}[l.type];
+      if (prop && !l.paint?.['fill-pattern']) swap(l.id, prop, l.type === 'line' ? '#3a4a70' : '#141c30');
+    }
+    for (const id of ['landmarks', 'sarona', 'aviv', 'duo', 'spiral', 'special', 'marganit'])
+      swap(id, 'fill-extrusion-color', ['step', ['%', ['floor', ['get', 'base']], 11], '#ffd583', 4, '#22314f']);
+    swap('cityhall', 'fill-extrusion-color', ['get', 'night']);
+    swap('roofs', 'fill-extrusion-color', '#232b3d');
+    swap('shops', 'fill-extrusion-color', '#e0a654');
+    swap('trees', 'fill-extrusion-color', '#14301f');
+    swap('umbrellas', 'fill-extrusion-color', '#2a3350');
+    let night = false;
+    const btn = document.createElement('button');
+    btn.textContent = '🌙 לילה';
+    document.getElementById('nav').prepend(btn);
+    btn.onclick = () => {
+      night = !night;
+      btn.textContent = night ? '☀️ יום' : '🌙 לילה';
+      document.body.classList.toggle('night', night);
+      for (const n of names) map.updateImage(n, night ? toNight(day[n], n) : day[n]);
+      for (const [id, prop, value, dark] of originals) map.setPaintProperty(id, prop, night ? dark : value);
+      map.setLight({anchor: 'map', position: [1.5, 210, 40], color: night ? '#9db4ff' : '#ffffff', intensity: night ? 0.2 : 0.45});
+    };
   });
   map.on('error', () => { if (msg.isConnected) msg.textContent = 'טעינת המפה נכשלה. בדקו את החיבור לאינטרנט.'; });
   const places = [
@@ -331,6 +618,10 @@ if (!window.maplibregl) {
     ['מגדל משה אביב', 34.80374, 32.08348],
     ['מגדלי DUO', 34.782584, 32.085388],
     ['מגדל הספירלה', 34.79263, 32.07580],
+    ['הבימה', 34.77900, 32.07283],
+    ['מגדל אלקטרה', 34.79417, 32.07028],
+    ['חוף הים', 34.76600, 32.08000],
+    ['עיריית תל אביב', 34.780583, 32.081500],
     ['מגדל מרגנית', 34.78772, 32.07496],
     ['בורסת רמת גן', 34.8025, 32.0835],
     ['רוטשילד', 34.7745, 32.0650],
@@ -343,7 +634,7 @@ if (!window.maplibregl) {
   for (const [name, lng, lat] of places) {
     const b = document.createElement('button');
     b.textContent = name;
-    b.onclick = () => map.flyTo({center: [lng, lat], zoom: 15.8, pitch: 62});
+    b.onclick = () => map.flyTo(name === 'עיריית תל אביב' ? {center: [lng, lat], zoom: 17.2, pitch: 65, bearing: 12} : {center: [lng, lat], zoom: 15.8, pitch: 62});
     document.getElementById('nav').append(b);
   }
 }
